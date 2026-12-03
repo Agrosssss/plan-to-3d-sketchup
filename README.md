@@ -1,4 +1,4 @@
-# SketchUp Scripts · AG
+# Plan to 3D · SketchUp
 
 Scripts en Ruby para **SketchUp 2025** y en AutoLISP para **AutoCAD** que convierten líneas de una planta 2D en modelo 3D: muros por capas, losas, escaleras, puertas, ventanas, barandas y celosías.
 
