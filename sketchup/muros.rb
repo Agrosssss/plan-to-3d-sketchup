@@ -2,6 +2,9 @@
 # Uso: dibuja el EJE del muro a nivel de suelo, en la etiqueta de su tipo:
 #   'AG - MURO 10CM'  -> A  (S-10), tabique de placas 98 mm
 #   'AG - MURO 20CM'  -> F  (G180-20), placa + mortero + gero + lana + placa 200 mm
+#   'AG - MURO PARKING' -> hormigon 300 mm, de su cota (Elevacion) hasta HASTA_Z.
+#                        Una LINEA inclinada (Inicio Z distinto de Fin Z) en esa capa es un muro
+#                        de desnivel: va de la Z baja a la Z alta (p. ej. de -2.7 a -1.7).
 #   'AG - MURO 30CM'  -> G  exterior 300 mm (version de F). Por defecto la linea es la
 #                        CARA EXTERIOR del muro y el muro crece hacia dentro.
 # Seleccionalas (puedes mezclar tipos), pega este script en la Consola Ruby y
@@ -105,6 +108,7 @@ module MurosAG
   VENT_H    = 2.10.m   # altura del dintel de ventanas (lineas con VENT en la etiqueta)
   TURN_TOL  = 0.5      # grados: por debajo se considera tramo recto
   TAPA      = 12.5     # mm: placa que cierra los extremos libres del muro
+  HASTA_Z   = 0.0.m    # muro de parking: cota fija de coronacion (0.0 = calle; +1.0 = planta baja)
   LINEA_EXTERIOR = :cara_exterior  # muro de 30: la linea es la :cara_exterior del muro o su :eje
 
   # materiales [nombre, color]
@@ -113,7 +117,8 @@ module MurosAG
     lana:     ['Muro_Lana_mineral', [222, 196, 92]],
     gero:     ['Muro_Gero',         [176, 94, 62]],
     mortero:  ['Muro_Mortero',      [150, 148, 141]],
-    monocapa: ['Muro_Monocapa_ext', [233, 228, 216]]
+    monocapa: ['Muro_Monocapa_ext', [233, 228, 216]],
+    hormigon: ['Muro_Hormigon',     [178, 175, 168]]
   }
 
   # capas de un lado al otro, en mm. Para el de 30 cm el primer lado es el EXTERIOR.
@@ -121,6 +126,8 @@ module MurosAG
   TIPOS = {
     'MURO 10CM' => { nombre: 'Muro A 10 cm (S-10)', capas: [[:placa, 12.5], [:placa, 12.5], [:lana, 48], [:placa, 12.5], [:placa, 12.5]] },
     'MURO 20CM' => { nombre: 'Muro F 20 cm (G180-20)', capas: [[:placa, 12.5], [:mortero, 15], [:gero, 125], [:lana, 35], [:placa, 12.5]] },
+    'MURO PARKING' => { nombre: 'Muro parking 30 cm (hormigon)', exterior: true, hasta: true,
+                        capas: [[:hormigon, 300]] },
     'MURO 30CM' => { nombre: 'Muro G 30 cm (exterior)', exterior: true,
                      capas: [[:monocapa, 15], [:gero, 125], [:mortero, 15], [:aire, 20], [:lana, 100], [:placa, 12.5], [:placa, 12.5]] }
   }
@@ -237,7 +244,7 @@ module MurosAG
   end
 
   # huecos (puertas/ventanas) sobre un tramo: lista de [t0, t1, z0, z1] relativos
-  def self.huecos(openings, a, b, half_t, base_z)
+  def self.huecos(openings, a, b, half_t, base_z, alto = ALTO)
     d = dir2(a, b)
     n = left(d)
     len = Math.sqrt((b.x - a.x)**2 + (b.y - a.y)**2)
@@ -258,7 +265,7 @@ module MurosAG
       if kind == :puerta
         out << [t0, t1, 0.0, PUERTA_H]
       elsif kind == :celosia
-        out << [t0, t1, 0.0, ALTO]
+        out << [t0, t1, 0.0, alto]
       else
         zs = [[p.z, q.z].min - base_z, 0.0].max
         out << [t0, t1, zs, VENT_H]
@@ -310,6 +317,29 @@ module MurosAG
           (m.x - p.x) * d.x + (m.y - p.y) * d.y >= -0.002.m && (m.x - q.x) * d.x + (m.y - q.y) * d.y <= 0.002.m
       end
     end
+    # muro de desnivel: una linea inclinada en un muro con :hasta se aplana a su Z baja
+    # y su altura es el desnivel (Z alta - Z baja)
+    alto_fijo = {}
+    all_wall.dup.each do |e|
+      next unless e.valid?
+      t = TIPOS[tipo_de(e)]
+      next unless t && t[:hasta]
+      p = e.start.position
+      q = e.end.position
+      dz = (q.z - p.z).abs
+      next if dz < 0.02.m
+      z0 = [p.z, q.z].min
+      ne = tmp_w.entities.add_line(Geom::Point3d.new(p.x, p.y, z0), Geom::Point3d.new(q.x, q.y, z0))
+      next unless ne
+      ne.layer = e.layer
+      alto_fijo[ne] = dz
+      sel_set[ne] = true if sel_set[e]
+      all_wall.delete(e)
+      all_set.delete(e)
+      e.erase!
+      all_wall << ne
+      all_set[ne] = true
+    end
     # lado exterior del muro de 30: se decide con el contorno de la losa (AG - LOSA ...),
     # que SketchUp convierte en caras dentro de un grupo temporal. Si no hay losa,
     # se usa el centro de los muros cercanos (de la misma planta).
@@ -333,7 +363,7 @@ module MurosAG
     tapa = TAPA.to_f.mm
     # ---- 1) cadenas e informacion de cada muro ----
     infos = []
-    all_wall.group_by { |e| tipo_de(e) }.each do |key, es|
+    all_wall.group_by { |e| [tipo_de(e), alto_fijo[e]] }.each do |(key, afijo), es|
       tipo = TIPOS[key]
       esp = tipo[:capas].sum { |c| c[1] }.to_f.mm
       chains(es, all_set).each do |verts, ces|
@@ -392,7 +422,7 @@ module MurosAG
         infos << { key: key, tipo: tipo, esp: esp, verts: verts, raw: raw, pts: pts, closed: closed,
                    offs: offs, shift: shift, omax: offs.map { |o| [o[1], o[2]].max }.max,
                    omin: offs.map { |o| [o[1], o[2]].min }.min, sel: ces.any? { |e| sel_set[e] },
-                   cap_s: false, cap_e: false }
+                   cap_s: false, cap_e: false, alto_fijo: afijo }
       end
     end
     # vertice -> muros que pasan por el (interior) o terminan en el
@@ -452,6 +482,9 @@ module MurosAG
       omin = inf[:omin]
       tag = model.layers["AG - #{key} 3D"] || model.layers.add("AG - #{key} 3D")
       base_z = pts.map(&:z).sum / pts.size
+      alto = tipo[:hasta] ? (HASTA_Z - base_z) : ALTO
+      alto = inf[:alto_fijo] if inf[:alto_fijo]
+      next if alto < 0.05.m
       nseg = pts.size - 1
       normals = (0...nseg).map { |i| left(dir2(pts[i], pts[i + 1])) }
       grp = parent.add_group
@@ -461,7 +494,7 @@ module MurosAG
       # huecos de cada tramo: [t0, t1, z0, z1, tapa_inicio, tapa_fin]
       lens = (0...nseg).map { |i| pts[i].distance(Geom::Point3d.new(pts[i + 1].x, pts[i + 1].y, pts[i].z)) }
       hs_all = (0...nseg).map do |i|
-        huecos(openings, pts[i], pts[i + 1], shift != 0.0 ? esp : esp / 2.0, base_z).map { |h| h + [true, true] }
+        huecos(openings, pts[i], pts[i + 1], shift != 0.0 ? esp : esp / 2.0, base_z, alto).map { |h| h + [true, true] }
       end
       # ventanas que doblan una esquina: el hueco sigue hasta el vertice, sin muro entremedio
       tol = esp + 0.10.m
@@ -502,7 +535,7 @@ module MurosAG
           next if t1 - t0 < 0.001.m
           tm = (t0 + t1) / 2
           hole = hs.find { |h| tm > h[0] && tm < h[1] }
-          zr = hole ? [[0.0, hole[2]], [hole[3], ALTO]] : [[0.0, ALTO]]
+          zr = hole ? [[0.0, hole[2]], [hole[3], alto]] : [[0.0, alto]]
           zr = zr.select { |z0, z1| z1 - z0 > 0.001.m }
           cap_s = (inf[:cap_s] && i == 0 && c == 0) ? tapa : 0.0
           cap_e = (inf[:cap_e] && i == nseg - 1 && c == cuts.size - 2) ? tapa : 0.0
@@ -524,7 +557,7 @@ module MurosAG
         # mochetas de placa en los huecos (costados, dintel y alfeizar)
         pth = lambda { |t, o| [a.x + d[0] * t + n[0] * o, a.y + d[1] * t + n[1] * o] }
         hs.each do |h0, h1, zb, zt, c0, c1|
-          zt = [zt, ALTO].min
+          zt = [zt, alto].min
           next if h1 - h0 < 2 * tapa || zt - zb < 2 * tapa
           meshes[:placa] ||= Geom::PolygonMesh.new
           pm = meshes[:placa]
@@ -536,7 +569,7 @@ module MurosAG
           s0 = c0 ? h0 + tapa : h0
           s1 = c1 ? h1 - tapa : h1
           q = [pt.call(s0, omax), pt.call(s1, omax), pt.call(s1, omin), pt.call(s0, omin)]
-          prism(pm, q, base_z + zt - tapa, base_z + zt) if zt < ALTO - 0.001.m
+          prism(pm, q, base_z + zt - tapa, base_z + zt) if zt < alto - 0.001.m
           prism(pm, q, base_z + zb, base_z + zb + tapa) if zb > 0.001.m
         end
       end

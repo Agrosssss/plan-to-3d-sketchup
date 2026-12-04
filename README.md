@@ -1,10 +1,10 @@
 # Plan to 3D · SketchUp
 
-Scripts en Ruby para **SketchUp 2025** y en AutoLISP para **AutoCAD** que convierten líneas de una planta 2D en modelo 3D: muros por capas, losas, escaleras, puertas, ventanas, barandas y celosías.
+Scripts en Ruby para **SketchUp 2025** y en AutoLISP para **AutoCAD** que convierten líneas de una planta 2D en modelo 3D: muros por capas, losas, escaleras, puertas, ventanas, barandas, celosías, rampas y plazas de parking.
 
 La idea es simple: dibujas la planta en AutoCAD con capas `AG - ...`, la importas en SketchUp y cada script lee las líneas de su capa y construye el elemento.
 
-*Ruby scripts for SketchUp 2025 (plus AutoLISP helpers for AutoCAD) that turn tagged 2D plan lines into 3D architectural elements: layered walls, slabs, stairs, doors, windows, railings and louvres.*
+*Ruby scripts for SketchUp 2025 (plus AutoLISP helpers for AutoCAD) that turn tagged 2D plan lines into 3D architectural elements: layered walls, slabs, stairs, doors, windows, railings, louvres, ramps and parking spaces.*
 
 ## Flujo de trabajo
 
@@ -13,9 +13,11 @@ La idea es simple: dibujas la planta en AutoCAD con capas `AG - ...`, la importa
 3. Opcional: `AGBLOQUES` agrupa cada capa de una planta en un bloque para que no se mezclen al importar.
 4. Importa el DWG en SketchUp conservando el origen. No hace falta explotarlo.
 5. Abre **Extensiones › Desarrollador › Consola Ruby**, selecciona las líneas o el DWG, pega el script y pulsa Enter.
-6. Todo se deshace con un solo `Ctrl+Z`.
+6. Todo se deshace con `Ctrl+Z`.
 
-Orden recomendado: losa → ventanas, puertas y celosía → muros (así los muros abren sus huecos) → barandas y escalera.
+**Todo en uno:** `sketchup/todo_ag.rb` corre todos los scripts seguidos sobre la misma selección y muestra un resumen al final.
+
+Orden en que se corren (si los usas por separado, sigue el mismo): puertas → ventanas → celosía → muros (así abren sus huecos) → rampa → plazas → barandas → losa → escalera.
 
 ## Scripts
 
@@ -23,6 +25,7 @@ Orden recomendado: losa → ventanas, puertas y celosía → muros (así los mur
 |---|---|---|
 | Capas AG para AutoCAD | `autocad/aglayers.lsp` | CAD |
 | Bloques AG para AutoCAD (AGBLOQUES / AGSOLTAR) | `autocad/agbloques.lsp` | CAD |
+| Todo en uno | `sketchup/todo_ag.rb` | Todo en uno |
 | Muros por capas | `sketchup/muros.rb` | Muros |
 | Losa de 20 cm | `sketchup/losa.rb` | Estructura |
 | Ranuras en losa hecha a mano | `sketchup/ranuras_correderas.rb` | Estructura |
@@ -33,16 +36,18 @@ Orden recomendado: losa → ventanas, puertas y celosía → muros (así los mur
 | Ventanas | `sketchup/ventanas.rb` | Carpinterías |
 | Celosía de lamas | `sketchup/celosia.rb` | Exterior |
 | Barandas | `sketchup/barandas.rb` | Exterior |
+| Rampa de parking | `sketchup/rampa.rb` | Parking |
+| Plazas de parking | `sketchup/plazas.rb` | Parking |
 
 ## Detalle de cada script
 
 ### Capas AG para AutoCAD
 
-Comando de AutoCAD que crea de una vez las 14 capas de líneas que leen los scripts, con su nombre exacto, su color y como no trazables. Si alguna ya existe, le corrige el color y el trazado.
+Comando de AutoCAD que crea de una vez las 17 capas de líneas que leen los scripts, con su nombre exacto, su color y como no trazables. Si alguna ya existe, le corrige el color y el trazado.
 
 **Archivo:** `autocad/aglayers.lsp`  
 **Lee las capas:** `Comando AGLAYERS`  
-**Genera en:** `AG - PUERTA ABATIBLE 90 INT`, `AG - PUERTA ABATIBLE ACCESO`, `AG - PUERTA CORREDERA 90 INT`, `AG - VENT FIJA`, `AG - VENT CORREDERA`, `AG - VENT ABATIBLE`, `AG - VENT BATIENTE`, `AG - MURO 10CM`, `AG - MURO 20CM`, `AG - MURO 30CM`, `AG - BARANDA`, `AG - ESCALERA`, `AG - LOSA 20CM`, `AG - CELOSIA`
+**Genera en:** `AG - PUERTA ABATIBLE 90 INT`, `AG - PUERTA ABATIBLE ACCESO`, `AG - PUERTA CORREDERA 90 INT`, `AG - VENT FIJA`, `AG - VENT CORREDERA`, `AG - VENT ABATIBLE`, `AG - VENT BATIENTE`, `AG - MURO 10CM`, `AG - MURO 20CM`, `AG - MURO 30CM`, `AG - BARANDA`, `AG - ESCALERA`, `AG - LOSA 20CM`, `AG - CELOSIA`, `AG - MURO PARKING`, `AG - RAMPA`, `AG - PLAZA`
 
 **Paso a paso**
 
@@ -57,6 +62,7 @@ Comando de AutoCAD que crea de una vez las 14 capas de líneas que leen los scri
 | Ventanas | cian y azules (4, 140, 150, 170) |
 | Muros | rojo y naranjas (1, 20, 30) |
 | Baranda / escalera / losa / celosía | magenta (6) / amarillo (2) / violeta (200) / naranja (40) |
+| Parking: muro / rampa / plaza | rojo (10) / amarillo (50) / verde (130) |
 | Trazado | desactivado en todas |
 
 ---
@@ -85,20 +91,45 @@ Comando de AutoCAD que mete las líneas de cada capa AG de una planta en su prop
 
 ---
 
+### Todo en uno
+
+Corre seguidos todos los scripts de SketchUp en el orden correcto (puertas, ventanas, celosía, muros, rampa, plazas, barandas, losa y escalera) sobre la misma selección, y junta todos los avisos en un solo resumen al final.
+
+**Archivo:** `sketchup/todo_ag.rb`  
+**Lee las capas:** `Todas las capas AG`  
+**Genera en:** `Todas las etiquetas AG ... 3D`
+
+**Paso a paso**
+
+1. Importa el DWG, entra en él y haz Ctrl+A.
+2. Pega este código en la Consola Ruby y Enter (o guárdalo como todo_ag.rb y escribe en la consola  load 'C:/ruta/todo_ag.rb' ).
+3. Lee el resumen: cada paso dice qué hizo; "Selecciona…" significa que no había líneas de ese tipo.
+4. Para deshacer todo, Ctrl+Z una vez por paso (11).
+5. Puedes seleccionar las líneas sueltas o el DWG importado entero, sin explotarlo: el script lee dentro de sus componentes.
+
+| Parámetro | Valor por defecto |
+|---|---|
+| Pasos | 11 |
+| Ranuras | no se incluye: la losa ya las hace |
+
+---
+
 ### Muros por capas
 
 Levanta muros constructivos capa por capa (placa, lana, gero, mortero, monocapa) a 2,50 m. Abre huecos de puertas y ventanas con dintel, cierra con placa extremos libres y mochetas, resuelve encuentros en T y une ventanas que doblan esquinas.
 
 **Archivo:** `sketchup/muros.rb`  
-**Lee las capas:** `AG - MURO 10CM`, `AG - MURO 20CM`, `AG - MURO 30CM`  
-**Genera en:** `AG - MURO 10CM 3D`, `AG - MURO 20CM 3D`, `AG - MURO 30CM 3D`
+**Lee las capas:** `AG - MURO 10CM`, `AG - MURO 20CM`, `AG - MURO 30CM`, `AG - MURO PARKING`  
+**Genera en:** `AG - MURO 10CM 3D`, `AG - MURO 20CM 3D`, `AG - MURO 30CM 3D`, `AG - MURO PARKING 3D`
 
 **Paso a paso**
 
 1. Dibuja el eje del muro a nivel de suelo (el de 30 cm por su cara exterior).
 2. Dibuja antes las líneas de ventana y coloca las puertas: así se abren sus huecos.
 3. Selecciona las líneas de muro, pega el script y Enter.
-4. Puedes seleccionar las líneas sueltas o el DWG importado entero, sin explotarlo: el script lee dentro de sus componentes.
+4. Muros de parking: polilínea cerrada en AG - MURO PARKING con Elevación = cota del suelo (−1,7 / −2,7); suben todos hasta HASTA_Z.
+5. Muro entre dos niveles: una LÍNEA en AG - MURO PARKING con Inicio Z = cota baja y Fin Z = cota alta (p. ej. −2,7 y −1,7), por la cara vista. Va solo de una cota a la otra.
+6. Puedes seleccionar las líneas sueltas o el DWG importado entero, sin explotarlo: el script lee dentro de sus componentes.
 
 | Parámetro | Valor por defecto |
 |---|---|
@@ -109,6 +140,8 @@ Levanta muros constructivos capa por capa (placa, lana, gero, mortero, monocapa)
 | 10 cm (A, S-10) | 2 placas + montante 48 con lana + 2 placas = 98 mm |
 | 20 cm (F, G180-20) | placa + mortero 15 + gero 125 + lana 35 + placa = 200 mm |
 | 30 cm (G, exterior) | monocapa 15 + gero 125 + mortero 15 + cámara 20 + lana 100 + 2 placas = 300 mm |
+| Parking | hormigón 300 mm, línea = cara exterior, sube hasta HASTA_Z |
+| HASTA_Z | 0,00 m (cámbialo a la cota de planta baja y vuelve a correrlo) |
 
 ---
 
@@ -317,6 +350,55 @@ Baranda de barrotes verticales en aluminio negro de 1,10 m. Barrotes y montantes
 | Travesaño inferior | 25 × 25 mm a 4 cm |
 | Barrotes | 15 × 15 mm cada 11 cm |
 | Montantes | 30 × 30 mm cada ≤ 1,80 m |
+
+---
+
+### Rampa de parking
+
+Losa inclinada de hormigón de 20 cm a partir del contorno de la rampa y un eje que marca su pendiente. Admite varios tramos seguidos (por ejemplo 0,0 → −1,7 y −1,7 → −2,7) y avisa la pendiente de cada uno.
+
+**Archivo:** `sketchup/rampa.rb`  
+**Lee las capas:** `AG - RAMPA`  
+**Genera en:** `AG - RAMPA 3D`
+
+**Paso a paso**
+
+1. Dibuja el contorno de cada tramo como polilínea cerrada plana (a cualquier cota).
+2. Dentro, dibuja una LÍNEA eje de punta a punta con Z inicial = cota alta y Z final = cota baja (Propiedades → Inicio Z / Fin Z).
+3. Selecciona, pega el script y Enter.
+4. Puedes seleccionar las líneas sueltas o el DWG importado entero, sin explotarlo: el script lee dentro de sus componentes.
+
+| Parámetro | Valor por defecto |
+|---|---|
+| ESPESOR | 0,20 m |
+| Material | Rampa_Hormigon |
+| Eje | línea con desnivel > 1 cm |
+
+---
+
+### Plazas de parking
+
+Pinta en blanco las líneas de cada plaza (los dos lados largos y el fondo, sin duplicar lados compartidos) y escribe su número en el suelo junto a la entrada. Numera solo: por columnas de izquierda a derecha y de arriba abajo.
+
+**Archivo:** `sketchup/plazas.rb`  
+**Lee las capas:** `AG - PLAZA`, `AG - MURO PARKING (para saber dónde está el fondo)`  
+**Genera en:** `AG - PLAZA 3D`
+
+**Paso a paso**
+
+1. Dibuja cada plaza como rectángulo cerrado con Elevación = cota de su suelo. Sepáralas 10 cm (el grosor de la línea) o hazlas compartir lado y pon FUERA = false. Pueden estar giradas.
+2. Selecciona todo (plazas y muros del parking), pega el script y Enter.
+3. Para cambiar el número inicial edita PRIMERO.
+4. Puedes seleccionar las líneas sueltas o el DWG importado entero, sin explotarlo: el script lee dentro de sus componentes.
+
+| Parámetro | Valor por defecto |
+|---|---|
+| LINEA_W | 0,10 m |
+| FUERA | true: rectángulos separados por el grosor de la línea; false: rectángulos que comparten lado |
+| ALTO_TXT | 0,45 m |
+| DIST_TXT | 0,90 m desde la entrada |
+| PRIMERO | 1 |
+| COL_TOL | 1,50 m |
 
 ## Requisitos
 
